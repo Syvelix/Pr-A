@@ -1,4 +1,4 @@
-import asyncio, pickle, json, logging, requests
+import asyncio, pickle, json, logging, threading
 from hashlib import sha256
 from dacite import from_dict, Config
 from pathlib import Path
@@ -7,12 +7,18 @@ from telebot import logger, asyncio_helper
 from telebot.async_telebot import AsyncTeleBot
 from telebot.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CopyTextButton, CallbackQuery
 from random import randint
+from os import mkdir
+from shutil import copytree
+from time import sleep
 
+DATA_ROOT = Path('./Data').resolve()
 TOKEN_PATH = Path('./Data/TOKEN.dat').resolve()
 USERS_PATH = Path('./Data/users.json').resolve()
 USERS_NAME_TO_ID_PATH = Path('./Data/user_name_to_id.json').resolve()
 GROUPS_PATH = Path('./Data/groups.json').resolve()
 ROOTKEYS_PATH = Path('./Data/rootkeys.json').resolve()
+BACKUP_PATH = Path('./Backups').resolve()
+BACKCOUNT_PATH = Path('./Backups/current.txt').resolve()
 
 MANHELP_STR = '''Список команд для управления группами (номер группы + команда):
 d - удалить группу
@@ -148,6 +154,20 @@ if ROOTKEYS_PATH.is_file():
 else:
     rootkeys = []
 
+#Создание папки для бэкапов, если ещё нет
+if not BACKUP_PATH.is_dir():
+    mkdir(BACKUP_PATH)
+
+#Подгрузка счётчика бэкапов
+if BACKCOUNT_PATH.is_file():
+    with open(BACKCOUNT_PATH) as file:
+        try:
+            backcount = int(file.read())
+        except TypeError, ValueError:
+            backcount = 1
+else:
+    backcount = 1
+
 #Словарь очередей ввода, ключи - id чатов
 input_queues: dict[int, asyncio.Queue] = dict()
 #Словарь активных сессий, ключи - id пользователей
@@ -162,10 +182,30 @@ else:
     with open(TOKEN_PATH, 'wb') as token_file:
         pickle.dump(TOKEN, token_file)
 
+
 bot = AsyncTeleBot(TOKEN)
 asyncio_helper.proxy = 'http://127.0.0.1:9060'
 logger.setLevel(logging.WARN)
 
+#Бэкап
+def backup():
+    while True:
+        global backcount
+        backpath = Path(f'{str(BACKUP_PATH)}/slot{backcount}').resolve()
+
+        copytree(DATA_ROOT, backpath, dirs_exist_ok=True)
+
+        backcount += 1
+        if backcount == 11:
+            backcount = 1
+        with open(BACKCOUNT_PATH, 'w') as file:
+            file.write(str(backcount))
+
+        sleep(600)
+
+backthread = threading.Thread(target=backup)
+backthread.start()
+    
 #Если во время выполнения команды запрашивают ещё одну
 async def busy(msg):
     await bot.reply_to(msg, 'Поток уже занят другой командой')
@@ -1104,6 +1144,7 @@ async def setgrp(msg:Message):
     finally:
        await clear_queue(msg)
 
+#Руководство по manage
 @bot.message_handler(commands=['manhelp'])
 async def manhelp(msg):
     if msg.from_user.id not in active_sessions:
@@ -1119,3 +1160,4 @@ async def on_message(msg:Message):
 
 print('Starting now!')
 asyncio.run(bot.infinity_polling())
+
