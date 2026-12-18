@@ -201,7 +201,7 @@ def backup():
         with open(BACKCOUNT_PATH, 'w') as file:
             file.write(str(backcount))
 
-        sleep(600)
+        sleep(3600)
 
 backthread = threading.Thread(target=backup)
 backthread.start()
